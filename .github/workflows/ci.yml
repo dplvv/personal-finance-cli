@@ -18,6 +18,17 @@ jobs:
           cache: maven
       - name: Компиляция, JUnit, упаковка и проверка стиля
         run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Проверка сохранения кошелька и повторного входа через JAR
+        shell: bash
+        run: |
+          jar="$PWD/target/personal-finance.jar"
+          cd "$(mktemp -d)"
+          password="test-$RANDOM-$RANDOM"
+          printf 'register demo\n%s\nincome 100 Начисление\nexpense 12,25 Кафе\nexit\n' "$password" | java -jar "$jar" > first.txt
+          grep -F 'Баланс 87,75 руб.' first.txt
+          printf 'login demo\n%s\nstats\nexit\n' "$password" | java -jar "$jar" > second.txt
+          grep -F 'Операций 2' second.txt
+          grep -F 'Баланс 87,75 руб.' second.txt
       - uses: actions/upload-artifact@v4
         with:
           name: personal-finance

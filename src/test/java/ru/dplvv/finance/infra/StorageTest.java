@@ -12,7 +12,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -82,6 +84,48 @@ class StorageTest {
             assertEquals(Checks.amount("50.50"), service.wallet().balance());
             assertEquals(3, service.wallet().categories().size());
             assertEquals("user2", service.wallet().entries().get(1).counterparty());
+        }
+    }
+
+    @Test
+    void databaseKeepsFirstZoneWhenMachineCrossesTheDateLine() throws IOException {
+        Instant instant = Instant.parse("2026-03-01T10:00:00Z");
+        ZoneId first = ZoneId.of("Pacific/Kiritimati");
+        ZoneId second = ZoneId.of("Pacific/Honolulu");
+        assertNotEquals(LocalDate.ofInstant(instant, first), LocalDate.ofInstant(instant, second));
+
+        JsonReportStore reports = new JsonReportStore(directory);
+        try (JsonLedgerStore store = new JsonLedgerStore(directory)) {
+            store.save(DATABASE);
+            Clock clock = Clock.fixed(instant, store.timeZone(first));
+            FinanceService service = new FinanceService(store, reports, AUTH, clock);
+            service.login("user1", FAKE_PASSWORD.toCharArray());
+            assertEquals(LocalDate.of(2026, 3, 2), service.today());
+            service.record(Kind.INCOME, "Премия", BigDecimal.TEN, service.today());
+            service.exportReport("маршрут");
+            service.logout();
+        }
+        try (JsonLedgerStore store = new JsonLedgerStore(directory)) {
+            Clock clock = Clock.fixed(instant, store.timeZone(second));
+            assertEquals(first, clock.getZone());
+            FinanceService service = new FinanceService(store, reports, AUTH, clock);
+            service.login("user1", FAKE_PASSWORD.toCharArray());
+            assertEquals(LocalDate.of(2026, 3, 2), service.today());
+            service.importReport("маршрут");
+            assertEquals(Checks.amount("10"), service.wallet().balance());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "{}", "\"Unknown/City\"", "\"UTC\" \"UTC\""})
+    void corruptedZoneNeverFallsBackToCurrentZone(String invalid) throws IOException {
+        Path zoneFile = Files.writeString(directory.resolve("zone.json"), invalid);
+        try (JsonLedgerStore store = new JsonLedgerStore(directory)) {
+            IOException error =
+                    assertThrows(IOException.class, () -> store.timeZone(ZoneId.of("UTC")));
+            assertTrue(error.getMessage().contains("часовой пояс"));
+            assertTrue(error.getMessage().contains("zone.json"));
+            assertEquals(invalid, Files.readString(zoneFile));
         }
     }
 

@@ -8,6 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.DateTimeException;
+import java.time.ZoneId;
 import ru.dplvv.finance.core.Ledger;
 import ru.dplvv.finance.core.LedgerStore;
 
@@ -46,6 +48,27 @@ public final class JsonLedgerStore implements LedgerStore, AutoCloseable {
 
     private void checkLock() throws IOException {
         if (!lock.isValid()) throw new IOException("Хранилище закрыто.");
+    }
+
+    /**
+     * Используем один календарный день для всей базы, даже если пользователь сменил часовой пояс.
+     */
+    public ZoneId timeZone(ZoneId initial) throws IOException {
+        checkLock();
+        Path settings = file.resolveSibling("zone.json");
+        if (Files.notExists(settings, LinkOption.NOFOLLOW_LINKS)) {
+            JsonFiles.write(settings, initial.getId());
+            return initial;
+        }
+        try {
+            return ZoneId.of(JsonFiles.read(settings, String.class));
+        } catch (IOException | DateTimeException error) {
+            throw new IOException(
+                    "Не удалось прочитать часовой пояс базы из "
+                            + settings
+                            + ". Восстановите файл с исходным идентификатором часового пояса.",
+                    error);
+        }
     }
 
     @Override
